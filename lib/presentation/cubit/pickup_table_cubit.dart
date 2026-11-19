@@ -15,9 +15,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pickup_table/core/constants/index.dart';
 import 'package:pickup_table/core/theme/pickup_table_grid_layout.dart';
 import 'package:pickup_table/core/utils/diag_logger.dart';
+import 'package:pickup_table/core/utils/log.dart';
 import 'package:pickup_table/domain/entities/index.dart';
 import 'package:pickup_table/domain/entities/pickup_table_theme/pickup_table_theme_selection.dart';
 import 'package:pickup_table/domain/repositories/index.dart';
+import 'package:pickup_table/domain/repositories/device_repository.dart';
 import 'package:pickup_table/presentation/screens/calibration_screen.dart' show CalibrationPair;
 import 'package:pickup_table/presentation/cubit/pickup_table_state.dart';
 
@@ -37,16 +39,37 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     this._languageRepository,
     this._orderRepository,
     this._coordinateRepository,
+    this._deviceRepository,
   ) : super(const PickupTableState()) {
     _loadSavedCalibration();
     _initializeServer();
     _loadIcons();
+    unawaited(_loadDeviceInfo());
+    _deviceInfoChangedSubscription = _deviceRepository.deviceInfoChanges.listen(
+      (_) => unawaited(_loadDeviceInfo()),
+    );
   }
 
   final PickupMqttRepository _pickupRepository;
   final LanguageRepository _languageRepository;
   final OrderRepository _orderRepository;
   final CoordinateRepository _coordinateRepository;
+
+  // FlowUpdater link: the device record is only logged for now (no UI yet).
+  final DeviceRepository _deviceRepository;
+  StreamSubscription<void>? _deviceInfoChangedSubscription;
+
+  /// Reads the device record from FlowUpdater and logs it. No UI yet: the
+  /// connection check is done through logcat (tag `PickupTable`).
+  Future<void> _loadDeviceInfo() async {
+    try {
+      final device = await _deviceRepository.getDeviceInfo();
+      if (isClosed) return;
+      Log.i('PickupTable', 'Device info loaded: $device');
+    } catch (e) {
+      Log.w('PickupTable', 'getDeviceInfo failed: $e');
+    }
+  }
 
   StreamSubscription<String>? _mqttLogSubscription;
   StreamSubscription<String>? _customerScanSubscription;
@@ -176,10 +199,12 @@ class PickupTableCubit extends Cubit<PickupTableState> {
   // meant to make "did cell X actually register as occupied" directly
   // answerable from logcat, without needing to also watch the screen).
   Set<int> _lastLoggedOccupiedGridCells = {};
-  // orderNos _updateGridOccupancy should never touch — only ever the one
-  // synthetic "already timed out" test order createTestOrders() fabricates
-  // (see below), since there's no real cup for it and a real occupancy
-  // check would otherwise immediately un-match it the instant it runs.
+  // orderNos whose EMPTY cells _updateGridOccupancy ignores — only ever the
+  // synthetic timed-out/highlighted test orders createTestOrders()
+  // fabricates (see below), since there's no real cup for them and a real
+  // occupancy check would otherwise immediately un-match them the instant
+  // it runs. Unpinned once a real cup is placed on them (see
+  // _updateGridOccupancy), so removing that cup ghosts/completes normally.
   final Set<String> _gridPinnedOrderNos = {};
   // Every orderNo createTestOrders() has created, so clearTestOrders() can
   // find and remove exactly those (and nothing a real order might be
@@ -1921,9 +1946,27 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     final List<String> readyToComplete = [];
     for (final entry in _gridCellGroups.entries) {
       final String orderNo = entry.key;
-      if (_gridPinnedOrderNos.contains(orderNo)) continue;
       final List<int> cells = entry.value;
       final bool allOccupied = cells.every(occupied.contains);
+      if (_gridPinnedOrderNos.contains(orderNo)) {
+        // Pinned (faked timed-out/highlighted test order): ignore its empty
+        // cells, but once a real cup has stayed on them for the debounce
+        // window, unpin it — from then on it follows the normal
+        // matched -> emptied -> thank-you -> complete flow like any other
+        // order, keeping its faked matchedAt/highlight so the color stays.
+        if (allOccupied) {
+          final DateTime since = _gridOccupiedSince.putIfAbsent(orderNo, () => now);
+          if (now.difference(since) >= _gridDebounceDuration) {
+            _gridPinnedOrderNos.remove(orderNo);
+            _gridEmptySince.remove(orderNo);
+            debugPrint('🟪 [Grid] $orderNo cells=$cells -> UNPINNED (real cup placed)');
+            DiagLogger.log("GRID_UNPINNED", "$orderNo cells=$cells occupied=$occupied");
+          }
+        } else {
+          _gridOccupiedSince.remove(orderNo);
+        }
+        continue;
+      }
       final bool allEmpty = cells.every((c) => !occupied.contains(c));
       final bool wasMatched = _gridMatchedAt.containsKey(orderNo);
 
@@ -2142,6 +2185,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     unawaited(_clearTestOrdersSubscription?.cancel());
     unawaited(_fillGridTestSubscription?.cancel());
     unawaited(_clearFillGridTestSubscription?.cancel());
+    unawaited(_deviceInfoChangedSubscription?.cancel());
     _handDetectionTimer?.cancel();
     _irSentTimer?.cancel();
     _adTimer?.cancel();
