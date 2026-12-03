@@ -80,6 +80,8 @@ class MqttService {
   // see FILL_GRID_TEST/CLEAR_FILL_GRID_TEST dispatch below.
   final Function(int count)? onFillGridTest;
   final VoidCallback? onClearFillGridTest;
+  // FlowHub cancelled an order (ORDER_CANCELLED): drop it and its grid.
+  final Function(String orderNo)? onOrderCancelled;
 
   MqttService({
     this.onLog,
@@ -92,6 +94,7 @@ class MqttService {
     this.onClearTestOrders,
     this.onFillGridTest,
     this.onClearFillGridTest,
+    this.onOrderCancelled,
   });
 
   Future<void> connect() async {
@@ -195,6 +198,12 @@ class MqttService {
               );
               onLog?.call('📥 ORDER_READY 수신: ${json['orderNo']}');
               onOrderReady?.call();
+            } else if (type == 'ORDER_CANCELLED') {
+              final orderNo = json['orderNo']?.toString() ?? '';
+              if (orderNo.isNotEmpty) {
+                onLog?.call('📥 ORDER_CANCELLED 수신: $orderNo');
+                onOrderCancelled?.call(orderNo);
+              }
             } else if (type == 'START_CALIBRATION') {
               onCalibrationRequested?.call(
                 (json['height'] as num?)?.toDouble() ?? 1000.0,

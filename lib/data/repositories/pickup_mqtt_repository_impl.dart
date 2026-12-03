@@ -27,6 +27,7 @@ class PickupMqttRepositoryImpl implements PickupMqttRepository {
   final StreamController<void> _clearTestOrdersController = StreamController<void>.broadcast();
   final StreamController<int> _fillGridTestController = StreamController<int>.broadcast();
   final StreamController<void> _clearFillGridTestController = StreamController<void>.broadcast();
+  final StreamController<String> _orderCancelledController = StreamController<String>.broadcast();
 
   PickupMqttRepositoryImpl() {
     _service = MqttService(
@@ -48,6 +49,7 @@ class PickupMqttRepositoryImpl implements PickupMqttRepository {
       onClearTestOrders: () => _clearTestOrdersController.add(null),
       onFillGridTest: (count) => _fillGridTestController.add(count),
       onClearFillGridTest: () => _clearFillGridTestController.add(null),
+      onOrderCancelled: (orderNo) => _orderCancelledController.add(orderNo),
     );
     _service.isConnected.addListener(_forwardConnectionState);
   }
@@ -81,6 +83,9 @@ class PickupMqttRepositoryImpl implements PickupMqttRepository {
 
   @override
   Stream<void> get clearTestOrdersStream => _clearTestOrdersController.stream;
+
+  @override
+  Stream<String> get orderCancelledStream => _orderCancelledController.stream;
 
   @override
   Stream<int> get fillGridTestStream => _fillGridTestController.stream;

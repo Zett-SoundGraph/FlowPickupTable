@@ -81,6 +81,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
   StreamSubscription<void>? _clearTestOrdersSubscription;
   StreamSubscription<int>? _fillGridTestSubscription;
   StreamSubscription<void>? _clearFillGridTestSubscription;
+  StreamSubscription<String>? _orderCancelledSubscription;
 
   // 화면 정중앙(Center 위젯)에 떠 있는 PickupBackgroundVideo의 실제 크기
   // (1800x960)보다 조금 더 넉넉한 "안전 영역" — 이 밖에 중심점이 찍히는
@@ -559,6 +560,8 @@ class PickupTableCubit extends Cubit<PickupTableState> {
         _pickupRepository.fillGridTestStream.listen(_fillGridTest);
     _clearFillGridTestSubscription =
         _pickupRepository.clearFillGridTestStream.listen((_) => _clearFillGridTest());
+    _orderCancelledSubscription =
+        _pickupRepository.orderCancelledStream.listen(_handleOrderCancelled);
     // themeOverride now defaults to Forest Green (grid mode from boot, no
     // FlowHub message required) — start the occupancy timer up front to
     // match, instead of only when a real SET_PICKUP_TABLE_THEME message
@@ -735,6 +738,42 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     _testOrderNos.clear();
     _updateGridCellGroups();
     emit(state.copyWith(frameRevision: state.frameRevision + 1, highlightedOrders: clearedHighlighted));
+  }
+
+  /// FlowHub cancelled [no] (ORDER_CANCELLED): removes it from wherever it
+  /// is — waiting queue, a cup matched to it, its grid group, guide and
+  /// timers — so no guide, grid or ghost is left for a cancelled order.
+  /// A cup still standing on the table stays a plain detected object.
+  void _handleOrderCancelled(String no) {
+    _orderRepository.clearOrderFromQueue(no);
+    final staleKeys = _orderRepository.activeMatches.entries
+        .where((e) => e.value['orderNo'] == no)
+        .map((e) => e.key)
+        .toList();
+    for (final key in staleKeys) {
+      _orderRepository.releaseId(key);
+    }
+    for (final key in _pickupTimers.keys.where((k) => k.startsWith('${no}_')).toList()) {
+      _pickupTimers.remove(key)?.cancel();
+    }
+    _gridCellGroups.remove(no);
+    _gridRowWidths.remove(no);
+    _gridRowOffsets.remove(no);
+    _gridMatchedAt.remove(no);
+    _gridEmptiedAt.remove(no);
+    _gridGhostMessage.remove(no);
+    _gridPinnedOrderNos.remove(no);
+    _gridOccupiedSince.remove(no);
+    _gridEmptySince.remove(no);
+    _matchedAt.remove(no);
+    _slotAssignments.remove(no);
+    _guidePositions.remove(no);
+    final highlighted = Set<String>.of(state.highlightedOrders)
+      ..remove(_qrOrderNo(no))
+      ..remove(no);
+    _updateGridCellGroups();
+    _addLog("SYS", "🚫 주문 취소: $no", force: true);
+    emit(state.copyWith(frameRevision: state.frameRevision + 1, highlightedOrders: highlighted));
   }
 
   /// FlowHub's Pickup Table Theme screen's "Fill Grid (N-Cup)" buttons —
@@ -2185,6 +2224,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     unawaited(_clearTestOrdersSubscription?.cancel());
     unawaited(_fillGridTestSubscription?.cancel());
     unawaited(_clearFillGridTestSubscription?.cancel());
+    unawaited(_orderCancelledSubscription?.cancel());
     unawaited(_deviceInfoChangedSubscription?.cancel());
     _handDetectionTimer?.cancel();
     _irSentTimer?.cancel();
