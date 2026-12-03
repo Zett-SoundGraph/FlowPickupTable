@@ -94,7 +94,12 @@ android {
 
     buildTypes {
         release {
-            signingConfig signingConfigs.release
+            // Signed with the debug key like the other Flow Apps (FlowHub,
+            // FlowBoard, ...): the builds on FlowManager and the installed
+            // apps all carry it, and FlowUpdater refuses an update signed
+            // with a different key (SIGNATURE_MISMATCH).
+            // signingConfig signingConfigs.release
+            signingConfig signingConfigs.debug
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
