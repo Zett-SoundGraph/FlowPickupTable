@@ -25,9 +25,10 @@ if (flutterVersionName == null) {
 // 키스토어 설정 로드
 def keystoreProperties = new Properties()
 def keystorePropertiesFile = rootProject.file('key.properties')
-if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+if (!keystorePropertiesFile.exists()) {
+    throw new GradleException("Missing ${keystorePropertiesFile.path}: add key.properties and its .jks; the signing key is required.")
 }
+keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 
 android {
     namespace "com.soundgraph.flow.pickuptable"
@@ -94,17 +95,14 @@ android {
 
     buildTypes {
         release {
-            // Signed with the debug key like the other Flow Apps (FlowHub,
-            // FlowBoard, ...): the builds on FlowManager and the installed
-            // apps all carry it, and FlowUpdater refuses an update signed
-            // with a different key (SIGNATURE_MISMATCH).
-            // signingConfig signingConfigs.release
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
+        // Debug uses the same key so it installs over a release build on devices.
         debug {
+            signingConfig signingConfigs.release
             minifyEnabled false
             shrinkResources false
         }

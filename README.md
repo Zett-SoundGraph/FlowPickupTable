@@ -194,20 +194,45 @@ version: 0.10.261027+26102701
 - `YYMMDD`: release date, repeated at the start of the build number
 - `BUILD`: same-day build count — bump by hand before every same-day rebuild
 
-## 8. Signing
+## 8. Env and signing files
 
-Release builds are signed via `key.properties` (not committed — create it
-at the `android/` root) loaded by `android/app/build.gradle`:
+These two files hold secrets and are **not committed** (they're gitignored). Ask the
+team lead for them.
 
-```properties
-storePassword=...
-keyPassword=...
-keyAlias=...
-storeFile=...
+| File | Put it in | What it's for |
+|---|---|---|
+| `key.properties` | `android/` | Signing config: keystore path, alias, passwords |
+| `sg-flow-pickup-table-upload-key.jks` | `android/` | FlowPickupTable's own release keystore (alias `upload`) |
+
+```
+FlowPickupTable/
+└── android/
+    ├── app/
+    ├── key.properties                        ← not committed
+    └── sg-flow-pickup-table-upload-key.jks   ← not committed
 ```
 
-Without this file, `signingConfigs.release` fields resolve to `null` and
-the release build will fail to sign.
+Copy the files in as they are; don't edit or rename them. `key.properties`
+points at the keystore as `storeFile=../sg-flow-pickup-table-upload-key.jks`, a path relative to
+`android/app/`, so the two must sit side by side in `android/`.
+
+**Env.** This app reads no build-time secrets, so there's no `env.json`.
+
+**Signing.** `android/app/build.gradle` reads `android/key.properties`. Release and debug
+builds both sign with FlowPickupTable's key, so a debug build installs over a release
+build and the other way round. Without `key.properties`, every build (debug
+included) stops with `Missing …/key.properties`; nothing falls back to the
+Android debug key.
+
+- Every CafeBeta app has its **own** key. Never copy another app's
+  `key.properties` or keystore into this project.
+- Android won't update an installed app with an APK signed by a different
+  key. A device that has FlowPickupTable signed with the old shared key or the debug
+  key needs it uninstalled first.
+- To check the keystore, run
+  `keytool -list -v -keystore android/sg-flow-pickup-table-upload-key.jks`. It must show alias `upload`
+  with SHA-256
+  `13:1F:C4:BE:06:19:7D:9A:6C:88:89:82:BE:3A:E5:B2:21:6B:BB:35:8B:B0:D5:73:A8:D6:93:E2:03:D9:16:A4`.
 
 ## 9. Common Troubleshooting
 
