@@ -40,6 +40,8 @@ abstract interface class PickupMqttRepository {
   // MqttService.onFillGridTest/onClearFillGridTest.
   Stream<int> get fillGridTestStream;
   Stream<void> get clearFillGridTestStream;
+  // FlowHub cancelled an order — see MqttService.onOrderCancelled.
+  Stream<String> get orderCancelledStream;
 
   Future<void> connect();
 
