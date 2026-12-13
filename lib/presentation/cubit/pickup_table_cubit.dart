@@ -74,6 +74,10 @@ class PickupTableCubit extends Cubit<PickupTableState> {
   StreamSubscription<String>? _mqttLogSubscription;
   StreamSubscription<String>? _customerScanSubscription;
   StreamSubscription<TofFrame>? _tofFrameSubscription;
+  StreamSubscription<TofCalibStatus>? _tofCalibStatusSubscription;
+  // request_id of the last cal_restart sent; calib_status messages that
+  // don't echo it belong to an earlier cycle and are ignored.
+  int _calibRequestId = 0;
   StreamSubscription<void>? _orderReadySubscription;
   StreamSubscription<CalibrationRequest>? _calibrationRequestedSubscription;
   StreamSubscription<Map<String, dynamic>?>? _themeChangedSubscription;
@@ -547,6 +551,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     _mqttLogSubscription = _pickupRepository.logStream.listen((msg) => _addLog("SYS", msg, force: true));
     _customerScanSubscription = _pickupRepository.customerScanStream.listen(_handleCustomerScan);
     _tofFrameSubscription = _pickupRepository.tofFrameStream.listen(_handleTofFrame);
+    _tofCalibStatusSubscription = _pickupRepository.tofCalibStatusStream.listen(_handleTofCalibStatus);
     _orderReadySubscription = _pickupRepository.orderReadyStream.listen((_) => _handleOrderReady());
     _calibrationRequestedSubscription =
         _pickupRepository.calibrationRequestedStream.listen(_handleCalibrationRequested);
@@ -861,6 +866,11 @@ class PickupTableCubit extends Cubit<PickupTableState> {
       int unitSize) {
     const int columns = PickupTableGridLayout.columns;
     const int rows = PickupTableGridLayout.rows;
+
+    if (unitSize == fillGridSampleShapes && columns == 9 && rows == 5) {
+      return _buildSampleShapesAllocation(columns);
+    }
+
     final int n = unitSize.clamp(1, columns);
 
     if (n == 2 && columns == 9 && rows == 5) {
@@ -886,6 +896,40 @@ class PickupTableCubit extends Cubit<PickupTableState> {
       }
     }
     return groups;
+  }
+
+  /// FlowHub's "Fill Grid (Sample Shapes)" button sends FILL_GRID_TEST with
+  /// this count instead of a cup size: a 0-cup group makes no sense, so it
+  /// is free to mean "the sample set" (see [_buildSampleShapesAllocation]).
+  /// An older pickup table clamps it to 1 and fills the 1-cup grid.
+  static const int fillGridSampleShapes = 0;
+
+  /// [fillGridSampleShapes] case of [_buildFillGridAllocation]: one group of
+  /// each common order shape, with empty cells between them:
+  ///   row 1:     1 cup (col 1),        2 cups side by side (cols 4-5)
+  ///   rows 3-4:  2×2 = 4 cups (cols 1-2), 2 rows × 3 = 6 cups (cols 4-6)
+  /// Assumes the current fixed 9×5 layout (callers only use this when that
+  /// holds).
+  List<({List<int> cells, List<int> rowWidths, List<int> rowOffsets})> _buildSampleShapesAllocation(
+      int columns) {
+    ({List<int> cells, List<int> rowWidths, List<int> rowOffsets}) block(
+        int row, int col, int height, int width) {
+      return (
+        cells: [
+          for (int r = row; r < row + height; r++)
+            for (int c = col; c < col + width; c++) r * columns + c,
+        ],
+        rowWidths: List<int>.filled(height, width),
+        rowOffsets: const [],
+      );
+    }
+
+    return [
+      block(1, 1, 1, 1),
+      block(1, 4, 1, 2),
+      block(3, 1, 2, 2),
+      block(3, 4, 2, 3),
+    ];
   }
 
   /// unitSize-2 case of [_buildFillGridAllocation] — see that method's doc
@@ -983,9 +1027,38 @@ class PickupTableCubit extends Cubit<PickupTableState> {
       },
     };
     _pickupRepository.publishControlCommand(geometryPayload);
-    const calRestartPayload = {"event_type": "cal_restart"};
-    _pickupRepository.publishControlCommand(calRestartPayload);
-    emit(state.copyWith(isCalibrating: true));
+    // No "flipped" yet: the ToF keeps its current orientation until the
+    // calibration screen's orientation step decides it.
+    _sendCalRestart();
+    emit(state.copyWith(
+      isCalibrating: true,
+      calibSessionId: state.calibSessionId + 1,
+    ));
+  }
+
+  /// Restarts the ToF's calibration cycle (new empty-table background
+  /// reference) with the orientation the calibration screen's orientation
+  /// step decided — see CalibrationScreen.
+  void restartTofCalibration({required bool flipped}) {
+    _sendCalRestart(flipped: flipped);
+  }
+
+  void _sendCalRestart({bool? flipped}) {
+    _calibRequestId = DateTime.now().millisecondsSinceEpoch;
+    _pickupRepository.publishControlCommand({
+      "event_type": "cal_restart",
+      "request_id": _calibRequestId,
+      if (flipped != null) "flipped": flipped,
+    });
+    DiagLogger.log("CAL_RESTART", "request_id=$_calibRequestId flipped=$flipped");
+    // Drop everything from the previous cycle: a stale ready status or a
+    // stale cup position must not be taken for this one.
+    emit(state.copyWith(tofCalibStatus: null, latestRawForCalib: null));
+  }
+
+  void _handleTofCalibStatus(TofCalibStatus status) {
+    if (!state.isCalibrating || status.requestId != _calibRequestId) return;
+    emit(state.copyWith(tofCalibStatus: status));
   }
 
   void notifyValidationEntered() => _pickupRepository.publishCalibrationStatus("VALIDATION_MODE");
@@ -1097,7 +1170,6 @@ class PickupTableCubit extends Cubit<PickupTableState> {
         .where((obj) =>
             obj.x > 5 &&
             obj.y > 5 &&
-            obj.x < 560 &&
             obj.z > 0 &&
             obj.diameter > 0 &&
             obj.width > 0 &&
@@ -2217,6 +2289,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     unawaited(_mqttLogSubscription?.cancel());
     unawaited(_customerScanSubscription?.cancel());
     unawaited(_tofFrameSubscription?.cancel());
+    unawaited(_tofCalibStatusSubscription?.cancel());
     unawaited(_orderReadySubscription?.cancel());
     unawaited(_calibrationRequestedSubscription?.cancel());
     unawaited(_themeChangedSubscription?.cancel());

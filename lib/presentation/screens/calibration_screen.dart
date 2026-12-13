@@ -7,6 +7,7 @@
 
   import 'package:pickup_table/core/constants/index.dart';
   import 'package:pickup_table/core/di/index.dart';
+  import 'package:pickup_table/domain/entities/index.dart';
   import 'package:pickup_table/domain/repositories/index.dart';
 
   class CalibrationPair {
@@ -16,8 +17,28 @@
     CalibrationPair(this.src, this.z, this.dst);
   }
 
+  /// What the screen is doing before/around the 9-point capture:
+  /// 1. [preparing]: the ToF is capturing the empty-table background
+  ///    reference (cal_restart) — the table must stay clear.
+  /// 2. [orientationPlace]: a cup on the top-center spot tells which way up
+  ///    the camera is mounted (top = as is, bottom = rotated 180°,
+  ///    left/right = rotated 90°, not supported).
+  /// 3. [orientationRemove]: wait until that cup is gone from that spot.
+  /// 4. [applying]: cal_restart again with the decided orientation, so the
+  ///    background reference is captured in it from the start.
+  /// 5. [points]: the 9-point capture, then the validation view.
+  enum _CalibPhase { preparing, orientationPlace, orientationRemove, applying, points }
+
   class CalibrationScreen extends StatefulWidget {
     final Offset? currentRawPos; // 메인에서 넘겨주는 실시간 Raw 좌표
+    // Latest ToF calib_status for the current cal_restart (null until the
+    // first one arrives).
+    final TofCalibStatus? tofCalibStatus;
+    // Changes on every FlowHub START_CALIBRATION — restarts this screen
+    // from the preparing phase.
+    final int sessionId;
+    // Sends cal_restart with the orientation decided here.
+    final void Function(bool flipped) onRestartTof;
     final double? currentRawZ;
     final Function(List<CalibrationPair>) onComplete;
     final VoidCallback onCancel;
@@ -27,6 +48,9 @@
     const CalibrationScreen({
       super.key,
       this.currentRawPos,
+      this.tofCalibStatus,
+      required this.sessionId,
+      required this.onRestartTof,
       this.currentRawZ,
       required this.onComplete,
       required this.onCancel,
@@ -40,6 +64,29 @@
 
   class CalibrationScreenState extends State<CalibrationScreen> {
     final CoordinateRepository _coordinateRepository = getIt<CoordinateRepository>();
+
+    _CalibPhase _phase = _CalibPhase.preparing;
+    Timer? _phaseTicker;
+    // When the current preparing/applying wait started (camera timeout).
+    DateTime _waitStartedAt = DateTime.now();
+    DateTime? _lastStatusAt;
+    // Objects already there when the orientation step began (noise) —
+    // never taken for the orientation cup.
+    List<Offset> _orientIgnoredRaw = [];
+    Offset? _orientCandidate;
+    DateTime? _orientCandidateSince;
+    bool _orientError = false;
+    bool _decidedFlipped = false;
+    Offset? _orientCupRaw;
+    DateTime _lastSeenNearCup = DateTime.now();
+
+    static const Duration _orientStableDuration = Duration(seconds: 2);
+    static const Duration _cupGoneDuration = Duration(milliseconds: 1500);
+    static const Duration _cameraTimeout = Duration(seconds: 15);
+    static const Duration _statusFreshness = Duration(seconds: 1);
+    static const double _orientStablePx = 20.0;
+    static const double _cupNearPx = 60.0;
+    static const Offset _orientTarget = Offset(960, 80);
 
     int currentStep = 0;
     List<CalibrationPair> collectedPairs = [];
@@ -70,6 +117,14 @@
     @override
     void didUpdateWidget(CalibrationScreen oldWidget) {
       super.didUpdateWidget(oldWidget);
+      if (widget.sessionId != oldWidget.sessionId) {
+        _resetToPreparing();
+        return;
+      }
+      if (widget.tofCalibStatus != null && !identical(widget.tofCalibStatus, oldWidget.tofCalibStatus)) {
+        _lastStatusAt = DateTime.now();
+      }
+      if (_phase != _CalibPhase.points) return;
       if (widget.currentRawPos != null) {
         _checkStabilityAndProximity(widget.currentRawPos!);
       } else {
@@ -280,6 +335,147 @@
       });
     }
 
+    void _resetToPreparing() {
+      _countdownTimer?.cancel();
+      setState(() {
+        _phase = _CalibPhase.preparing;
+        _waitStartedAt = DateTime.now();
+        _lastStatusAt = null;
+        _orientIgnoredRaw = [];
+        _orientCandidate = null;
+        _orientCandidateSince = null;
+        _orientError = false;
+        _orientCupRaw = null;
+        currentStep = 0;
+        collectedPairs.clear();
+        _isValidationMode = false;
+        _isCountingDown = false;
+        _secondsRemaining = 3;
+        _lastStablePos = null;
+        _isInsideTarget = false;
+        _activeValidationTrigger = -1;
+      });
+    }
+
+    void _tickPhase() {
+      if (!mounted) return;
+      final TofCalibStatus? status = widget.tofCalibStatus;
+      final DateTime now = DateTime.now();
+      switch (_phase) {
+        case _CalibPhase.preparing:
+        case _CalibPhase.applying:
+          if (status != null && status.isReady) {
+            setState(() {
+              if (_phase == _CalibPhase.preparing) {
+                _phase = _CalibPhase.orientationPlace;
+                _orientIgnoredRaw = List.of(status.objects);
+              } else {
+                _phase = _CalibPhase.points;
+                currentStep = 0;
+                _lastStablePos = null;
+                _isInsideTarget = false;
+              }
+            });
+          } else {
+            setState(() {}); // refresh the camera-timeout message
+          }
+        case _CalibPhase.orientationPlace:
+          _tickOrientationPlace(status, now);
+        case _CalibPhase.orientationRemove:
+          _tickOrientationRemove(status, now);
+        case _CalibPhase.points:
+          break;
+      }
+    }
+
+    void _tickOrientationPlace(TofCalibStatus? status, DateTime now) {
+      if (status == null || !status.isReady) return;
+      const double cx = AppConstants.sensorCenterX;
+      const double cy = AppConstants.sensorCenterY;
+
+      // Only objects on the center cross count: the top-center cup shows up
+      // above/below the center (as is / rotated 180°) or left/right of it
+      // (rotated 90°). Anything near a corner is noise or a hand.
+      Offset? best;
+      bool bestVertical = true;
+      double bestDist = 0;
+      for (final Offset o in status.objects) {
+        if (_orientIgnoredRaw.any((p) => (p - o).distance < _cupNearPx / 2)) continue;
+        final double nx = (o.dx - cx) / cx;
+        final double ny = (o.dy - cy) / cy;
+        final bool vertical = nx.abs() < 0.3 && ny.abs() > 0.4;
+        final bool horizontal = ny.abs() < 0.3 && nx.abs() > 0.4;
+        if (!vertical && !horizontal) continue;
+        final double d = math.sqrt(nx * nx + ny * ny);
+        if (d > bestDist) {
+          best = o;
+          bestDist = d;
+          bestVertical = vertical;
+        }
+      }
+
+      if (best == null) {
+        if (_orientCandidate != null) {
+          setState(() {
+            _orientCandidate = null;
+            _orientCandidateSince = null;
+          });
+        }
+        return;
+      }
+      if (_orientCandidate == null || (best - _orientCandidate!).distance > _orientStablePx) {
+        setState(() {
+          _orientCandidate = best;
+          _orientCandidateSince = now;
+        });
+        return;
+      }
+      if (now.difference(_orientCandidateSince!) < _orientStableDuration) return;
+
+      if (!bestVertical) {
+        if (!_orientError) {
+          debugPrint("🧭 [CALIB_ORIENT] cup at raw $best -> camera rotated 90°, not supported");
+          setState(() => _orientError = true);
+        }
+        return;
+      }
+      // Cup seen at the top: the current orientation is right. At the
+      // bottom: the camera is the other way round, so invert it.
+      final bool cupAtTop = best.dy < cy;
+      final bool flipped = cupAtTop ? status.flipped : !status.flipped;
+      debugPrint("🧭 [CALIB_ORIENT] cup at raw $best (${cupAtTop ? 'top' : 'bottom'}), "
+          "current flipped=${status.flipped} -> flipped=$flipped");
+      setState(() {
+        _decidedFlipped = flipped;
+        _orientCupRaw = best;
+        _lastSeenNearCup = now;
+        _orientError = false;
+        _phase = _CalibPhase.orientationRemove;
+      });
+    }
+
+    void _tickOrientationRemove(TofCalibStatus? status, DateTime now) {
+      // Only the spot where the orientation cup was matters — noise
+      // elsewhere must not keep the step from finishing. A missing or stale
+      // status proves nothing, so it counts as "still there".
+      final bool fresh = status != null &&
+          status.isReady &&
+          _lastStatusAt != null &&
+          now.difference(_lastStatusAt!) < _statusFreshness;
+      if (!fresh || status.objects.any((o) => (o - _orientCupRaw!).distance < _cupNearPx)) {
+        _lastSeenNearCup = now;
+        return;
+      }
+      if (now.difference(_lastSeenNearCup) < _cupGoneDuration) return;
+
+      debugPrint("🧭 [CALIB_ORIENT] cup removed -> cal_restart flipped=$_decidedFlipped");
+      widget.onRestartTof(_decidedFlipped);
+      setState(() {
+        _phase = _CalibPhase.applying;
+        _waitStartedAt = now;
+      });
+    }
+
     void _restartCalibration() {
       setState(() {
         currentStep = 0;
@@ -295,6 +491,7 @@
       super.initState();
       // 🌟 진입 시 캘리브레이션 모드 활성화 (Gain 무효화)
       _coordinateRepository.isCalibrationMode = true;
+      _phaseTicker = Timer.periodic(const Duration(milliseconds: 200), (_) => _tickPhase());
       //debugPrint("🛠 [MODE] 캘리브레이션 모드 진입: Gain 비활성화");
     }
 
@@ -303,12 +500,14 @@
       _coordinateRepository.isCalibrationMode = false;
       //debugPrint("🚀 [MODE] 캘리브레이션 모드 종료: Gain 활성화");
       _countdownTimer?.cancel();
+      _phaseTicker?.cancel();
       super.dispose();
     }
 
     @override
     Widget build(BuildContext context) {
       if (_isValidationMode) return _buildValidationView();
+      if (_phase != _CalibPhase.points) return _buildPreCalibrationView();
       Color activeColor = _isCountingDown ? Colors.greenAccent : Colors.redAccent;
       return Container(
         color: Colors.black.withOpacity(0.95),
@@ -479,7 +678,7 @@
         top: 100, left: 0, right: 0,
         child: Column(
           children: [
-            Text("Calibration Step ${currentStep + 1} / 9",
+            Text("Step ${currentStep + 2} / 10",
                 style: TextStyle(color: activeColor, fontSize: 32, fontWeight: FontWeight.bold)),
             const SizedBox(height: 10),
             Text(
@@ -502,6 +701,134 @@
           child: Center(child: _isCountingDown
               ? Text("$_secondsRemaining", style: TextStyle(color: activeColor, fontSize: 60, fontWeight: FontWeight.bold))
               : Icon(_isInsideTarget ? Icons.pan_tool : Icons.ads_click, color: activeColor, size: 40)),
+        ),
+      );
+    }
+
+    Widget _buildPreCalibrationView() {
+      final TofCalibStatus? status = widget.tofCalibStatus;
+      final bool waiting = _phase == _CalibPhase.preparing || _phase == _CalibPhase.applying;
+      final bool cameraTimedOut = waiting &&
+          (status == null || !status.isReady) &&
+          DateTime.now().difference(_waitStartedAt) > _cameraTimeout;
+
+      final String title;
+      final String message;
+      final Color color;
+      switch (_phase) {
+        case _CalibPhase.preparing:
+          title = "Preparing Camera";
+          message = "Please keep the table clear. Do not place anything on it.";
+          color = Colors.amberAccent;
+        case _CalibPhase.applying:
+          title = "Applying Camera Orientation";
+          message = "Please keep the table clear. Do not place anything on it.";
+          color = Colors.amberAccent;
+        case _CalibPhase.orientationPlace:
+          title = "Step 1 / 10  ·  Camera Orientation";
+          if (_orientError) {
+            message = "Check the camera mounting direction.";
+            color = Colors.redAccent;
+          } else if (_orientCandidate != null) {
+            message = "Cup detected. Checking the camera orientation...";
+            color = Colors.greenAccent;
+          } else {
+            message = "Place a cup on the circle at the top center of the table.";
+            color = Colors.cyanAccent;
+          }
+        case _CalibPhase.orientationRemove:
+        case _CalibPhase.points:
+          title = "Step 1 / 10  ·  Camera Orientation";
+          message = "Please remove the cup.";
+          color = Colors.greenAccent;
+      }
+
+      final bool showTarget =
+          _phase == _CalibPhase.orientationPlace || _phase == _CalibPhase.orientationRemove;
+
+      return Container(
+        color: Colors.black.withValues(alpha: 0.95),
+        child: Stack(
+          children: [
+            if (showTarget)
+              Positioned(
+                left: _orientTarget.dx - 75,
+                top: _orientTarget.dy - 75,
+                child: Container(
+                  width: 150,
+                  height: 150,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: color, width: _orientCandidate != null ? 8 : 4),
+                  ),
+                  child: Icon(
+                    _phase == _CalibPhase.orientationRemove ? Icons.check : Icons.ads_click,
+                    color: color,
+                    size: 40,
+                  ),
+                ),
+              ),
+            Positioned(
+              top: 380,
+              left: 0,
+              right: 0,
+              child: Column(
+                children: [
+                  Text(title, style: TextStyle(color: color, fontSize: 36, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 16),
+                  Text(message, style: TextStyle(color: color.withValues(alpha: 0.9), fontSize: 24)),
+                  if (_phase == _CalibPhase.orientationPlace && _orientError) ...[
+                    const SizedBox(height: 10),
+                    const Text(
+                      "The camera appears to be rotated 90°. Remount it, then place the cup again.",
+                      style: TextStyle(color: Colors.white70, fontSize: 18),
+                    ),
+                  ],
+                  if (waiting) ...[
+                    const SizedBox(height: 30),
+                    SizedBox(
+                      width: 600,
+                      child: LinearProgressIndicator(
+                        // Indeterminate until the camera's first status arrives.
+                        value: status?.progress,
+                        minHeight: 10,
+                        color: color,
+                        backgroundColor: Colors.white12,
+                      ),
+                    ),
+                    if (cameraTimedOut) ...[
+                      const SizedBox(height: 20),
+                      const Text(
+                        "The camera is not responding. Please check the ToF camera.",
+                        style: TextStyle(color: Colors.redAccent, fontSize: 20),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+            _buildStatusMinimap(color, status),
+          ],
+        ),
+      );
+    }
+
+    // Same box as [_buildMinimap], but plotting every object in the ToF's
+    // calib_status (raw sensor coordinates).
+    Widget _buildStatusMinimap(Color color, TofCalibStatus? status) {
+      return Positioned(
+        top: 40, left: 40,
+        child: Container(
+          width: 160, height: 120,
+          decoration: BoxDecoration(color: Colors.white10, border: Border.all(color: Colors.white24, width: 1), borderRadius: BorderRadius.circular(4)),
+          child: Stack(children: [
+            const Center(child: Text("SENSOR RAW", style: TextStyle(color: Colors.white24, fontSize: 10))),
+            for (final Offset o in status?.objects ?? const <Offset>[])
+              Positioned(
+                left: (o.dx / AppConstants.sensorWidth) * 160 - 4, top: (o.dy / AppConstants.sensorHeight) * 120 - 4,
+                child: Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+              ),
+          ]),
         ),
       );
     }

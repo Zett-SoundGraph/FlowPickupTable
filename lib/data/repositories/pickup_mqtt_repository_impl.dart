@@ -18,6 +18,8 @@ class PickupMqttRepositoryImpl implements PickupMqttRepository {
   final StreamController<String> _logController = StreamController<String>.broadcast();
   final StreamController<String> _customerScanController = StreamController<String>.broadcast();
   final StreamController<TofFrame> _tofFrameController = StreamController<TofFrame>.broadcast();
+  final StreamController<TofCalibStatus> _tofCalibStatusController =
+      StreamController<TofCalibStatus>.broadcast();
   final StreamController<void> _orderReadyController = StreamController<void>.broadcast();
   final StreamController<CalibrationRequest> _calibrationRequestedController =
       StreamController<CalibrationRequest>.broadcast();
@@ -34,6 +36,7 @@ class PickupMqttRepositoryImpl implements PickupMqttRepository {
       onLog: (msg) => _logController.add(msg),
       onCustomerScan: (orderNo) => _customerScanController.add(orderNo),
       onTofFrame: (frame) => _tofFrameController.add(frame),
+      onTofCalibStatus: (status) => _tofCalibStatusController.add(status),
       onOrderReady: () => _orderReadyController.add(null),
       onCalibrationRequested: (height, displayModel, edgeMarginMm,
               displayWidthMm, displayHeightMm) =>
@@ -67,6 +70,9 @@ class PickupMqttRepositoryImpl implements PickupMqttRepository {
 
   @override
   Stream<TofFrame> get tofFrameStream => _tofFrameController.stream;
+
+  @override
+  Stream<TofCalibStatus> get tofCalibStatusStream => _tofCalibStatusController.stream;
 
   @override
   Stream<void> get orderReadyStream => _orderReadyController.stream;
@@ -114,6 +120,7 @@ class PickupMqttRepositoryImpl implements PickupMqttRepository {
     unawaited(_logController.close());
     unawaited(_customerScanController.close());
     unawaited(_tofFrameController.close());
+    unawaited(_tofCalibStatusController.close());
     unawaited(_orderReadyController.close());
     unawaited(_calibrationRequestedController.close());
     unawaited(_themeChangedController.close());

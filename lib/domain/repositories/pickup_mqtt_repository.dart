@@ -27,6 +27,7 @@ abstract interface class PickupMqttRepository {
   Stream<String> get logStream;
   Stream<String> get customerScanStream;
   Stream<TofFrame> get tofFrameStream;
+  Stream<TofCalibStatus> get tofCalibStatusStream;
   Stream<void> get orderReadyStream;
   Stream<CalibrationRequest> get calibrationRequestedStream;
   // Raw {background,style,dotStyle,backgroundImage,colorOverrides} JSON on

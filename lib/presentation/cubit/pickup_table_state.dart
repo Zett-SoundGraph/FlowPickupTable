@@ -13,6 +13,12 @@ abstract class PickupTableState with _$PickupTableState {
   const factory PickupTableState({
     @Default(false) bool isCalibrating,
     Offset? latestRawForCalib,
+    // Bumped on every FlowHub START_CALIBRATION so an already-open
+    // calibration screen starts over from the camera-preparation phase.
+    @Default(0) int calibSessionId,
+    // Latest calib_status from the ToF for the current cal_restart (null
+    // until the first one arrives) — see TofCalibStatus.
+    TofCalibStatus? tofCalibStatus,
     @Default(<DetectedObject>[]) List<DetectedObject> objects,
     // 고객이 QR을 스캔해서 강조 표시된 주문번호(bare, 복합 라벨 아님) 목록.
     @Default(<String>{}) Set<String> highlightedOrders,
