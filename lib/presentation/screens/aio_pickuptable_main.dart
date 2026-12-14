@@ -471,6 +471,9 @@ class _AioPickupTableMainState extends State<AioPickupTableMain> with WidgetsBin
               CalibrationScreen(
                 key: _calibKey,
                 currentRawPos: state.latestRawForCalib,
+                tofCalibStatus: state.tofCalibStatus,
+                sessionId: state.calibSessionId,
+                onRestartTof: (flipped) => cubit.restartTofCalibration(flipped: flipped),
                 currentRawZ: state.lastFrameObjects.isNotEmpty ? state.lastFrameObjects.first.z : 1000.0,
                 onValidationEntered: cubit.notifyValidationEntered,
                 onCalibExit: cubit.notifyCalibrationExit,

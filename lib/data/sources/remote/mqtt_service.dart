@@ -62,6 +62,8 @@ class MqttService {
   final Function(String message)? onLog;
   final Function(String orderNo)? onCustomerScan;
   final Function(TofFrame frame)? onTofFrame;
+  // event_type "calib_status" on the same topic — see TofCalibStatus.
+  final Function(TofCalibStatus status)? onTofCalibStatus;
   // beta/flowhub/pickuptable에서 온 ORDER_READY/START_CALIBRATION 처리 콜백
   final VoidCallback? onOrderReady;
   final Function(double height, String displayModel, double edgeMarginMm,
@@ -87,6 +89,7 @@ class MqttService {
     this.onLog,
     this.onCustomerScan,
     this.onTofFrame,
+    this.onTofCalibStatus,
     this.onOrderReady,
     this.onCalibrationRequested,
     this.onThemeChanged,
@@ -168,7 +171,11 @@ class MqttService {
               recMess.payload.message);
           try {
             final json = jsonDecode(payload) as Map<String, dynamic>;
-            onTofFrame?.call(TofFrame.fromJson(json));
+            if (json['event_type'] == 'calib_status') {
+              onTofCalibStatus?.call(TofCalibStatus.fromJson(json));
+            } else {
+              onTofFrame?.call(TofFrame.fromJson(json));
+            }
           } catch (e) {
             onLog?.call('⚠️ $_topicTofObjects 파싱 실패: $e');
           }

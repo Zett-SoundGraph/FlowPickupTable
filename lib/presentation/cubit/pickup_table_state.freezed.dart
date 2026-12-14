@@ -15,7 +15,12 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$PickupTableState {
   bool get isCalibrating;
-  Offset? get latestRawForCalib;
+  Offset?
+      get latestRawForCalib; // Bumped on every FlowHub START_CALIBRATION so an already-open
+// calibration screen starts over from the camera-preparation phase.
+  int get calibSessionId; // Latest calib_status from the ToF for the current cal_restart (null
+// until the first one arrives) — see TofCalibStatus.
+  TofCalibStatus? get tofCalibStatus;
   List<DetectedObject>
       get objects; // 고객이 QR을 스캔해서 강조 표시된 주문번호(bare, 복합 라벨 아님) 목록.
   Set<String>
@@ -62,6 +67,10 @@ mixin _$PickupTableState {
                 other.isCalibrating == isCalibrating) &&
             (identical(other.latestRawForCalib, latestRawForCalib) ||
                 other.latestRawForCalib == latestRawForCalib) &&
+            (identical(other.calibSessionId, calibSessionId) ||
+                other.calibSessionId == calibSessionId) &&
+            (identical(other.tofCalibStatus, tofCalibStatus) ||
+                other.tofCalibStatus == tofCalibStatus) &&
             const DeepCollectionEquality().equals(other.objects, objects) &&
             const DeepCollectionEquality()
                 .equals(other.highlightedOrders, highlightedOrders) &&
@@ -94,6 +103,8 @@ mixin _$PickupTableState {
       runtimeType,
       isCalibrating,
       latestRawForCalib,
+      calibSessionId,
+      tofCalibStatus,
       const DeepCollectionEquality().hash(objects),
       const DeepCollectionEquality().hash(highlightedOrders),
       const DeepCollectionEquality().hash(pickupGhostCircles),
@@ -110,7 +121,7 @@ mixin _$PickupTableState {
 
   @override
   String toString() {
-    return 'PickupTableState(isCalibrating: $isCalibrating, latestRawForCalib: $latestRawForCalib, objects: $objects, highlightedOrders: $highlightedOrders, pickupGhostCircles: $pickupGhostCircles, showRawData: $showRawData, lastFrameObjects: $lastFrameObjects, isHandDetected: $isHandDetected, iconImages: $iconImages, currentLatestFrameId: $currentLatestFrameId, isConsoleOpen: $isConsoleOpen, consoleLogs: $consoleLogs, guidePositions: $guidePositions, themeOverride: $themeOverride, frameRevision: $frameRevision)';
+    return 'PickupTableState(isCalibrating: $isCalibrating, latestRawForCalib: $latestRawForCalib, calibSessionId: $calibSessionId, tofCalibStatus: $tofCalibStatus, objects: $objects, highlightedOrders: $highlightedOrders, pickupGhostCircles: $pickupGhostCircles, showRawData: $showRawData, lastFrameObjects: $lastFrameObjects, isHandDetected: $isHandDetected, iconImages: $iconImages, currentLatestFrameId: $currentLatestFrameId, isConsoleOpen: $isConsoleOpen, consoleLogs: $consoleLogs, guidePositions: $guidePositions, themeOverride: $themeOverride, frameRevision: $frameRevision)';
   }
 }
 
@@ -123,6 +134,8 @@ abstract mixin class $PickupTableStateCopyWith<$Res> {
   $Res call(
       {bool isCalibrating,
       Offset? latestRawForCalib,
+      int calibSessionId,
+      TofCalibStatus? tofCalibStatus,
       List<DetectedObject> objects,
       Set<String> highlightedOrders,
       Map<String, Map<String, dynamic>> pickupGhostCircles,
@@ -153,6 +166,8 @@ class _$PickupTableStateCopyWithImpl<$Res>
   $Res call({
     Object? isCalibrating = null,
     Object? latestRawForCalib = freezed,
+    Object? calibSessionId = null,
+    Object? tofCalibStatus = freezed,
     Object? objects = null,
     Object? highlightedOrders = null,
     Object? pickupGhostCircles = null,
@@ -176,6 +191,14 @@ class _$PickupTableStateCopyWithImpl<$Res>
           ? _self.latestRawForCalib
           : latestRawForCalib // ignore: cast_nullable_to_non_nullable
               as Offset?,
+      calibSessionId: null == calibSessionId
+          ? _self.calibSessionId
+          : calibSessionId // ignore: cast_nullable_to_non_nullable
+              as int,
+      tofCalibStatus: freezed == tofCalibStatus
+          ? _self.tofCalibStatus
+          : tofCalibStatus // ignore: cast_nullable_to_non_nullable
+              as TofCalibStatus?,
       objects: null == objects
           ? _self.objects
           : objects // ignore: cast_nullable_to_non_nullable
@@ -328,6 +351,8 @@ extension PickupTableStatePatterns on PickupTableState {
     TResult Function(
             bool isCalibrating,
             Offset? latestRawForCalib,
+            int calibSessionId,
+            TofCalibStatus? tofCalibStatus,
             List<DetectedObject> objects,
             Set<String> highlightedOrders,
             Map<String, Map<String, dynamic>> pickupGhostCircles,
@@ -350,6 +375,8 @@ extension PickupTableStatePatterns on PickupTableState {
         return $default(
             _that.isCalibrating,
             _that.latestRawForCalib,
+            _that.calibSessionId,
+            _that.tofCalibStatus,
             _that.objects,
             _that.highlightedOrders,
             _that.pickupGhostCircles,
@@ -386,6 +413,8 @@ extension PickupTableStatePatterns on PickupTableState {
     TResult Function(
             bool isCalibrating,
             Offset? latestRawForCalib,
+            int calibSessionId,
+            TofCalibStatus? tofCalibStatus,
             List<DetectedObject> objects,
             Set<String> highlightedOrders,
             Map<String, Map<String, dynamic>> pickupGhostCircles,
@@ -407,6 +436,8 @@ extension PickupTableStatePatterns on PickupTableState {
         return $default(
             _that.isCalibrating,
             _that.latestRawForCalib,
+            _that.calibSessionId,
+            _that.tofCalibStatus,
             _that.objects,
             _that.highlightedOrders,
             _that.pickupGhostCircles,
@@ -442,6 +473,8 @@ extension PickupTableStatePatterns on PickupTableState {
     TResult? Function(
             bool isCalibrating,
             Offset? latestRawForCalib,
+            int calibSessionId,
+            TofCalibStatus? tofCalibStatus,
             List<DetectedObject> objects,
             Set<String> highlightedOrders,
             Map<String, Map<String, dynamic>> pickupGhostCircles,
@@ -463,6 +496,8 @@ extension PickupTableStatePatterns on PickupTableState {
         return $default(
             _that.isCalibrating,
             _that.latestRawForCalib,
+            _that.calibSessionId,
+            _that.tofCalibStatus,
             _that.objects,
             _that.highlightedOrders,
             _that.pickupGhostCircles,
@@ -488,6 +523,8 @@ class _PickupTableState implements PickupTableState {
   const _PickupTableState(
       {this.isCalibrating = false,
       this.latestRawForCalib,
+      this.calibSessionId = 0,
+      this.tofCalibStatus,
       final List<DetectedObject> objects = const <DetectedObject>[],
       final Set<String> highlightedOrders = const <String>{},
       final Map<String, Map<String, dynamic>> pickupGhostCircles =
@@ -517,6 +554,15 @@ class _PickupTableState implements PickupTableState {
   final bool isCalibrating;
   @override
   final Offset? latestRawForCalib;
+// Bumped on every FlowHub START_CALIBRATION so an already-open
+// calibration screen starts over from the camera-preparation phase.
+  @override
+  @JsonKey()
+  final int calibSessionId;
+// Latest calib_status from the ToF for the current cal_restart (null
+// until the first one arrives) — see TofCalibStatus.
+  @override
+  final TofCalibStatus? tofCalibStatus;
   final List<DetectedObject> _objects;
   @override
   @JsonKey()
@@ -636,6 +682,10 @@ class _PickupTableState implements PickupTableState {
                 other.isCalibrating == isCalibrating) &&
             (identical(other.latestRawForCalib, latestRawForCalib) ||
                 other.latestRawForCalib == latestRawForCalib) &&
+            (identical(other.calibSessionId, calibSessionId) ||
+                other.calibSessionId == calibSessionId) &&
+            (identical(other.tofCalibStatus, tofCalibStatus) ||
+                other.tofCalibStatus == tofCalibStatus) &&
             const DeepCollectionEquality().equals(other._objects, _objects) &&
             const DeepCollectionEquality()
                 .equals(other._highlightedOrders, _highlightedOrders) &&
@@ -668,6 +718,8 @@ class _PickupTableState implements PickupTableState {
       runtimeType,
       isCalibrating,
       latestRawForCalib,
+      calibSessionId,
+      tofCalibStatus,
       const DeepCollectionEquality().hash(_objects),
       const DeepCollectionEquality().hash(_highlightedOrders),
       const DeepCollectionEquality().hash(_pickupGhostCircles),
@@ -684,7 +736,7 @@ class _PickupTableState implements PickupTableState {
 
   @override
   String toString() {
-    return 'PickupTableState(isCalibrating: $isCalibrating, latestRawForCalib: $latestRawForCalib, objects: $objects, highlightedOrders: $highlightedOrders, pickupGhostCircles: $pickupGhostCircles, showRawData: $showRawData, lastFrameObjects: $lastFrameObjects, isHandDetected: $isHandDetected, iconImages: $iconImages, currentLatestFrameId: $currentLatestFrameId, isConsoleOpen: $isConsoleOpen, consoleLogs: $consoleLogs, guidePositions: $guidePositions, themeOverride: $themeOverride, frameRevision: $frameRevision)';
+    return 'PickupTableState(isCalibrating: $isCalibrating, latestRawForCalib: $latestRawForCalib, calibSessionId: $calibSessionId, tofCalibStatus: $tofCalibStatus, objects: $objects, highlightedOrders: $highlightedOrders, pickupGhostCircles: $pickupGhostCircles, showRawData: $showRawData, lastFrameObjects: $lastFrameObjects, isHandDetected: $isHandDetected, iconImages: $iconImages, currentLatestFrameId: $currentLatestFrameId, isConsoleOpen: $isConsoleOpen, consoleLogs: $consoleLogs, guidePositions: $guidePositions, themeOverride: $themeOverride, frameRevision: $frameRevision)';
   }
 }
 
@@ -699,6 +751,8 @@ abstract mixin class _$PickupTableStateCopyWith<$Res>
   $Res call(
       {bool isCalibrating,
       Offset? latestRawForCalib,
+      int calibSessionId,
+      TofCalibStatus? tofCalibStatus,
       List<DetectedObject> objects,
       Set<String> highlightedOrders,
       Map<String, Map<String, dynamic>> pickupGhostCircles,
@@ -729,6 +783,8 @@ class __$PickupTableStateCopyWithImpl<$Res>
   $Res call({
     Object? isCalibrating = null,
     Object? latestRawForCalib = freezed,
+    Object? calibSessionId = null,
+    Object? tofCalibStatus = freezed,
     Object? objects = null,
     Object? highlightedOrders = null,
     Object? pickupGhostCircles = null,
@@ -752,6 +808,14 @@ class __$PickupTableStateCopyWithImpl<$Res>
           ? _self.latestRawForCalib
           : latestRawForCalib // ignore: cast_nullable_to_non_nullable
               as Offset?,
+      calibSessionId: null == calibSessionId
+          ? _self.calibSessionId
+          : calibSessionId // ignore: cast_nullable_to_non_nullable
+              as int,
+      tofCalibStatus: freezed == tofCalibStatus
+          ? _self.tofCalibStatus
+          : tofCalibStatus // ignore: cast_nullable_to_non_nullable
+              as TofCalibStatus?,
       objects: null == objects
           ? _self._objects
           : objects // ignore: cast_nullable_to_non_nullable
