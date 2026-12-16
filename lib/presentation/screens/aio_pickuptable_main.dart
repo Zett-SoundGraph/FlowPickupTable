@@ -1,3 +1,4 @@
+import 'dart:io' show File;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,10 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:pickup_table/core/constants/index.dart';
+import 'package:pickup_table/core/di/index.dart';
+import 'package:pickup_table/core/env/env.dart';
 import 'package:pickup_table/core/theme/pickup_table_theme_registry.dart';
 import 'package:pickup_table/domain/entities/pickup_table_theme/pickup_table_theme_colors.dart';
 import 'package:pickup_table/domain/entities/pickup_table_theme/pickup_table_theme_selection.dart';
 import 'package:pickup_table/domain/entities/index.dart';
+import 'package:pickup_table/presentation/cubit/local_background_cubit.dart';
 import 'package:pickup_table/presentation/cubit/pickup_table_cubit.dart';
 import 'package:pickup_table/presentation/cubit/pickup_table_state.dart';
 import 'package:pickup_table/presentation/widgets/index.dart';
@@ -139,6 +143,31 @@ class _AioPickupTableMainState extends State<AioPickupTableMain> with WidgetsBin
   List<Widget> _buildGridGroupWidgets(GridOrderGroup group, PickupTableThemeColors colors,
       PickupTableThemeStyle style, PickupTableThemeDotStyle dotStyle) {
     final Rect bounds = group.bounds;
+    // Food bag "F" + dashed dividers on top of the card (see
+    // FoodSectionPainter) — guide cards use the guide line color; placed
+    // cards are filled, so the page background color reads like the
+    // knocked-out order number does.
+    Widget withFood(Widget card, Color color) {
+      if (group.foodRects.isEmpty) return card;
+      return Stack(
+        children: [
+          card,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: FoodSectionPainter(
+                  foodRects: group.foodRects,
+                  dividers: group.foodDividers,
+                  color: color,
+                  fontFamily: AppConstants.fontFamilyForLanguage(group.lang),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     return [
       Positioned(
         key: ValueKey('grid_${group.orderNo}'),
@@ -147,15 +176,18 @@ class _AioPickupTableMainState extends State<AioPickupTableMain> with WidgetsBin
         width: bounds.width,
         height: bounds.height,
         child: switch (group.state) {
-          GridSlotState.guide => ThemedGuideSlot(
-              orderNo: group.orderNo,
-              width: bounds.width,
-              height: bounds.height,
-              colors: colors,
-              rowWidths: group.rowWidths,
-              rowOffsets: group.rowOffsets,
-              lang: group.lang,
-              dotStyle: dotStyle,
+          GridSlotState.guide => withFood(
+              ThemedGuideSlot(
+                orderNo: group.orderNo,
+                width: bounds.width,
+                height: bounds.height,
+                colors: colors,
+                rowWidths: group.rowWidths,
+                rowOffsets: group.rowOffsets,
+                lang: group.lang,
+                dotStyle: dotStyle,
+              ),
+              colors.guideBorder,
             ),
           GridSlotState.thankYou => ThemedThankYouSlot(
               message: group.ghostMessage ?? '',
@@ -169,20 +201,25 @@ class _AioPickupTableMainState extends State<AioPickupTableMain> with WidgetsBin
           GridSlotState.highlighted =>
             BlinkingVisibility(
               enabled: group.state == GridSlotState.highlighted,
-              child: ThemedPlacedSlot(
-                orderNo: group.orderNo,
-                width: bounds.width,
-                height: bounds.height,
-                colors: colors,
-                rowWidths: group.rowWidths,
-                rowOffsets: group.rowOffsets,
-                style: style,
-                lang: group.lang,
-                emphasis: switch (group.state) {
-                  GridSlotState.highlighted => ThemedPlacedEmphasis.highlighted,
-                  GridSlotState.timedOut => ThemedPlacedEmphasis.timedOut,
-                  _ => ThemedPlacedEmphasis.matched,
-                },
+              child: withFood(
+                ThemedPlacedSlot(
+                  orderNo: group.orderNo,
+                  width: bounds.width,
+                  height: bounds.height,
+                  colors: colors,
+                  rowWidths: group.rowWidths,
+                  rowOffsets: group.rowOffsets,
+                  style: style,
+                  lang: group.lang,
+                  emphasis: switch (group.state) {
+                    GridSlotState.highlighted => ThemedPlacedEmphasis.highlighted,
+                    GridSlotState.timedOut => ThemedPlacedEmphasis.timedOut,
+                    _ => ThemedPlacedEmphasis.matched,
+                  },
+                ),
+                group.state == GridSlotState.timedOut
+                    ? colors.highlightDividerColor ?? colors.background
+                    : colors.background,
               ),
             ),
         },
@@ -202,6 +239,10 @@ class _AioPickupTableMainState extends State<AioPickupTableMain> with WidgetsBin
     }
 
     final bool hasObjectOnTable = state.objects.isNotEmpty;
+    // Image the store put in the background folder; replaces the built-in
+    // background (both flavors) while it is there.
+    final LocalBackgroundImage? localBackground =
+        context.watch<LocalBackgroundCubit>().state;
     // 손 감지가 최우선(물체 유무와 무관하게 손이 있으면 bg-hand).
     final String backgroundAsset = state.isHandDetected
         ? 'assets/images/bg-hand.png'
@@ -245,7 +286,35 @@ class _AioPickupTableMainState extends State<AioPickupTableMain> with WidgetsBin
             // 셀/카드 색상 등 다른 용도로는 계속 쓰임). loopMenuImages처럼
             // backgroundImagePaths가 여러 개면 PickupBackgroundImageLoop로
             // 자동 롤링+크로스페이드, 1개면 그냥 고정 이미지.
-            if (anyThemeActive) ...[
+            // Prod builds: one fixed background for both modes (see
+            // AppConstants.fixedBackgroundImage). Dev builds keep the themes
+            // chosen from FlowHub. The dim over a showing grid stays, so grid
+            // cards keep reading the same.
+            if (localBackground != null) ...[
+              Positioned.fill(
+                child: Image.file(
+                  File(localBackground.path),
+                  key: ValueKey<LocalBackgroundImage>(localBackground),
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  // Unreadable or half-copied file: keep the built-in image.
+                  errorBuilder: (_, __, ___) =>
+                      Image.asset(AppConstants.fixedBackgroundImage, fit: BoxFit.cover),
+                ),
+              ),
+              if (gridOrderGroups.isNotEmpty)
+                const Positioned.fill(
+                  child: ColoredBox(color: Color(0x8C000310)),
+                ),
+            ] else if (!getIt<Env>().isDev) ...[
+              Positioned.fill(
+                child: Image.asset(AppConstants.fixedBackgroundImage, fit: BoxFit.cover),
+              ),
+              if (gridOrderGroups.isNotEmpty)
+                const Positioned.fill(
+                  child: ColoredBox(color: Color(0x8C000310)),
+                ),
+            ] else if (anyThemeActive) ...[
               Positioned.fill(
                 child: backgroundImagePaths.length > 1
                     ? PickupBackgroundImageLoop(assetPaths: backgroundImagePaths)

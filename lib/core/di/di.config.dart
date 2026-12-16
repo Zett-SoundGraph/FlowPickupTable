@@ -16,14 +16,17 @@ import '../../data/platform/flow_updater_service.dart' as _i21;
 import '../../data/repositories/coordinate_repository_impl.dart' as _i1039;
 import '../../data/repositories/device_repository_impl.dart' as _i34;
 import '../../data/repositories/language_repository_impl.dart' as _i76;
+import '../../data/repositories/local_background_repository_impl.dart' as _i546;
 import '../../data/repositories/order_repository_impl.dart' as _i717;
 import '../../data/repositories/pickup_mqtt_repository_impl.dart' as _i790;
 import '../../domain/repositories/coordinate_repository.dart' as _i252;
 import '../../domain/repositories/device_repository.dart' as _i454;
 import '../../domain/repositories/index.dart' as _i445;
 import '../../domain/repositories/language_repository.dart' as _i690;
+import '../../domain/repositories/local_background_repository.dart' as _i1063;
 import '../../domain/repositories/order_repository.dart' as _i507;
 import '../../domain/repositories/pickup_mqtt_repository.dart' as _i754;
+import '../../presentation/cubit/local_background_cubit.dart' as _i693;
 import '../../presentation/cubit/pickup_table_cubit.dart' as _i712;
 
 // initializes the registration of main-scope dependencies inside of GetIt
@@ -40,11 +43,15 @@ _i174.GetIt $initGetIt(
   gh.singleton<_i690.LanguageRepository>(() => _i76.LanguageRepositoryImpl());
   gh.singleton<_i754.PickupMqttRepository>(
       () => _i790.PickupMqttRepositoryImpl());
+  gh.lazySingleton<_i1063.LocalBackgroundRepository>(
+      () => _i546.LocalBackgroundRepositoryImpl());
   gh.singleton<_i507.OrderRepository>(() => _i717.OrderRepositoryImpl());
   gh.singleton<_i252.CoordinateRepository>(
       () => _i1039.CoordinateRepositoryImpl());
   gh.lazySingleton<_i454.DeviceRepository>(
       () => _i34.DeviceRepositoryImpl(gh<_i21.FlowUpdaterService>()));
+  gh.factory<_i693.LocalBackgroundCubit>(
+      () => _i693.LocalBackgroundCubit(gh<_i1063.LocalBackgroundRepository>()));
   gh.factory<_i712.PickupTableCubit>(() => _i712.PickupTableCubit(
         gh<_i445.PickupMqttRepository>(),
         gh<_i445.LanguageRepository>(),

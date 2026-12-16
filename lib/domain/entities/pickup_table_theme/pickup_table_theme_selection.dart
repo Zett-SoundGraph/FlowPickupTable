@@ -1,3 +1,4 @@
+import 'package:pickup_table/core/constants/app_constants.dart';
 import 'package:pickup_table/domain/entities/pickup_table_theme/pickup_table_theme_color_overrides.dart';
 
 /// line = outline-only cards (border + solid corner tag).
@@ -86,7 +87,7 @@ extension PickupTableThemeDotStyleX on PickupTableThemeDotStyle {
 /// new option is needed — nothing else needs a structural change (same
 /// `.name`/`firstWhere` wire-format convention as [PickupTableThemeDotStyle]).
 ///
-enum PickupTableThemeBackgroundImage { menuImage, techImage, loopMenuImages }
+enum PickupTableThemeBackgroundImage { menuImage, techImage, loopMenuImages, composeImage }
 
 extension PickupTableThemeBackgroundImageX on PickupTableThemeBackgroundImage {
   /// Always a list, even for the two single-image options — lets the
@@ -100,12 +101,14 @@ extension PickupTableThemeBackgroundImageX on PickupTableThemeBackgroundImage {
             'assets/images/loop-menu-image-2.png',
             'assets/images/loop-menu-image-3.png',
           ],
+        PickupTableThemeBackgroundImage.composeImage => const [AppConstants.fixedBackgroundImage],
       };
 
   String get displayLabel => switch (this) {
         PickupTableThemeBackgroundImage.menuImage => 'Menu Image',
         PickupTableThemeBackgroundImage.techImage => 'Tech Image',
         PickupTableThemeBackgroundImage.loopMenuImages => 'Loop Menu Images',
+        PickupTableThemeBackgroundImage.composeImage => 'Compose Image',
       };
 }
 

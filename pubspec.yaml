@@ -112,6 +112,7 @@ flutter:
     - assets/images/loop-menu-image-1.png
     - assets/images/loop-menu-image-2.png
     - assets/images/loop-menu-image-3.png
+    - assets/images/compose-background.png
 
 
   fonts:

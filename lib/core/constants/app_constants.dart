@@ -10,6 +10,27 @@ class AppConstants {
   static const bool isDebug = true;
   static const bool isCommercialMode = false;
 
+  // The one background prod builds show, in both the default and the
+  // themed mode (no background video, no hand/object background swap, no
+  // FlowHub image choice). Dev builds keep every background option for
+  // testing.
+  static const String fixedBackgroundImage = 'assets/images/compose-background.png';
+
+  // Folder on shared storage (under the storage root) where the store puts
+  // the background image by hand; when it holds an image, that image is
+  // shown instead of the built-in background, in dev and prod. Formats:
+  // jpg, jpeg, png, webp, gif (like YouFrameViewer's Drive image filter).
+  static const String localBackgroundFolder = 'Pictures/PickupTable';
+
+  // Google Drive image (shared as "anyone with the link") kept as the
+  // background: checked at start and every [backgroundDriveCheckInterval],
+  // downloaded again only when it changed. An image in
+  // [localBackgroundFolder] wins over it. Empty = off.
+  // Replace the file in Drive with "Replace existing file" so the link stays.
+  static const String backgroundDriveLink =
+      'https://drive.google.com/file/d/1E9yqSe8XAKZpQ_tF6836zqXBDRfPA90c/view?usp=drive_link';
+  static const Duration backgroundDriveCheckInterval = Duration(minutes: 30);
+
   static const double sensorWidth = 640.0;
   static const double sensorHeight = 480.0;
   static const double sensorCenterX = 320.0;

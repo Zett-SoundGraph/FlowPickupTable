@@ -174,6 +174,14 @@ class PickupTableCubit extends Cubit<PickupTableState> {
   // unchanged (see [steppedCardPath]'s doc comment for why that half needs
   // this at all).
   final Map<String, List<int>> _gridRowOffsets = {};
+  // orderNo -> one 2-cell pair per food bag (a bag holds up to 2 food
+  // items, so foodCount 1-2 -> 1 pair, 3-4 -> 2 pairs, ...), each pair two
+  // adjacent cells (side by side or one above the other) of that order's
+  // own group. A bag is ONE
+  // object to the ToF camera, so its center lands in only one of the two
+  // cells — _updateGridOccupancy counts the whole pair as occupied as soon
+  // as either cell is. Orders with no food have no entry.
+  final Map<String, List<List<int>>> _gridFoodPairs = {};
   // orderNo -> once every one of its cells first had a live cup detected
   // in it simultaneously (dashed guide group -> solid matched group).
   final Map<String, DateTime> _gridMatchedAt = {};
@@ -266,6 +274,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     _gridCellGroups.clear();
     _gridRowWidths.clear();
     _gridRowOffsets.clear();
+    _gridFoodPairs.clear();
     _gridMatchedAt.clear();
     _gridEmptiedAt.clear();
     _gridGhostMessage.clear();
@@ -764,6 +773,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     _gridCellGroups.remove(no);
     _gridRowWidths.remove(no);
     _gridRowOffsets.remove(no);
+    _gridFoodPairs.remove(no);
     _gridMatchedAt.remove(no);
     _gridEmptiedAt.remove(no);
     _gridGhostMessage.remove(no);
@@ -792,6 +802,10 @@ class PickupTableCubit extends Cubit<PickupTableState> {
   /// Idempotent — clears any previous fill-grid batch first.
   void _fillGridTest(int count) {
     _clearFillGridTest();
+    if (count == fillGridFoodShapes || count == fillGridMixedFoodShapes) {
+      _fillFoodGridTest(count == fillGridFoodShapes ? _buildFoodGridAllocation() : _buildMixedFoodGridAllocation());
+      return;
+    }
     final allocation = _buildFillGridAllocation(count);
     for (int i = 0; i < allocation.length; i++) {
       final String no = 'Test${i + 1}';
@@ -825,6 +839,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
       _gridCellGroups.remove(no);
       _gridRowWidths.remove(no);
       _gridRowOffsets.remove(no);
+      _gridFoodPairs.remove(no);
       _gridMatchedAt.remove(no);
       _gridEmptiedAt.remove(no);
       _gridGhostMessage.remove(no);
@@ -903,6 +918,94 @@ class PickupTableCubit extends Cubit<PickupTableState> {
   /// is free to mean "the sample set" (see [_buildSampleShapesAllocation]).
   /// An older pickup table clamps it to 1 and fills the 1-cup grid.
   static const int fillGridSampleShapes = 0;
+
+  /// FlowHub's "Fill Grid (Food: 2 · 4 Cells)" button — food-only groups
+  /// (one bag = 2 cells, two bags = 2×2) over the whole table, see
+  /// [_buildFoodGridAllocation]. Negative so an older pickup table, which
+  /// clamps the count to 1, just fills the 1-cup grid.
+  static const int fillGridFoodShapes = -1;
+
+  /// FlowHub's "Fill Grid (Drink + Food: 3 · 4 Cells)" button — groups that
+  /// mix drink cells and a food bag, see [_buildMixedFoodGridAllocation].
+  static const int fillGridMixedFoodShapes = -2;
+
+  /// Creates the Fill Grid Test groups for the food test layouts — same
+  /// never-ghost/never-complete behavior as [_fillGridTest]'s other
+  /// layouts, plus each group's food pairs.
+  void _fillFoodGridTest(List<({List<int> cells, List<int> rowWidths, List<List<int>> foodPairs})> allocation) {
+    for (int i = 0; i < allocation.length; i++) {
+      final String no = 'Test${i + 1}';
+      final int bags = allocation[i].foodPairs.length;
+      final int others = allocation[i].cells.length - bags * 2;
+      _orderRepository.addReadyOrder(no, 'TEST', '', others, bags * 2, 0, others + bags * 2, '');
+      _fillGridTestOrderNos.add(no);
+      _gridCellGroups[no] = allocation[i].cells;
+      _gridRowWidths[no] = allocation[i].rowWidths;
+      _gridFoodPairs[no] = allocation[i].foodPairs;
+    }
+    debugPrint('🟦 [Grid] Food Grid Test: ${allocation.length} groups created');
+    emit(state.copyWith(frameRevision: state.frameRevision + 1));
+  }
+
+  /// One test group at grid (row, col): [rowWidths] rows, left-aligned,
+  /// with a food bag at each (row, column) of [bagSlots] inside the shape —
+  /// that cell and the one to its right, or the one below it when
+  /// [vertical].
+  ({List<int> cells, List<int> rowWidths, List<List<int>> foodPairs}) _foodTestGroup(
+      int row, int col, List<int> rowWidths, List<(int, int)> bagSlots, {bool vertical = false}) {
+    const int columns = PickupTableGridLayout.columns;
+    return (
+      cells: [
+        for (int r = 0; r < rowWidths.length; r++)
+          for (int c = 0; c < rowWidths[r]; c++) (row + r) * columns + col + c,
+      ],
+      rowWidths: rowWidths,
+      foodPairs: [
+        for (final (int r, int c) in bagSlots)
+          [
+            (row + r) * columns + col + c,
+            vertical ? (row + r + 1) * columns + col + c : (row + r) * columns + col + c + 1,
+          ],
+      ],
+    );
+  }
+
+  /// [fillGridFoodShapes]: food only, nearly the whole table —
+  ///   rows 0-1: four 2×2 groups (2 bags each) at cols 0, 2, 4, 6
+  ///   row 2:    four 1-bag groups (2 cells) at cols 0, 2, 4, 6
+  ///   rows 3-4: four 2×2 groups shifted one column right (cols 1, 3, 5, 7),
+  ///             with their 2 bags standing vertically
+  /// so a bag can be tried on many different cell positions and both ways.
+  List<({List<int> cells, List<int> rowWidths, List<List<int>> foodPairs})> _buildFoodGridAllocation() {
+    return [
+      for (final int col in [0, 2, 4, 6]) _foodTestGroup(0, col, [2, 2], [(1, 0), (0, 0)]),
+      for (final int col in [0, 2, 4, 6]) _foodTestGroup(2, col, [2], [(0, 0)]),
+      for (final int col in [1, 3, 5, 7]) _foodTestGroup(3, col, [2, 2], [(0, 0), (0, 1)], vertical: true),
+    ];
+  }
+
+  /// [fillGridMixedFoodShapes]: drinks and food in one card, the shapes
+  /// real orders get —
+  ///   3 cells = 1 drink on top, 1 bag below ([1, 2])
+  ///   4 cells = 2 drinks on top, 1 bag below ([2, 2])
+  /// alternating along rows 0-1 (cols 0, 2, 4, 6) and rows 3-4 (cols 1, 3,
+  /// 5, 7), with row 2 left empty between them.
+  List<({List<int> cells, List<int> rowWidths, List<List<int>> foodPairs})> _buildMixedFoodGridAllocation() {
+    ({List<int> cells, List<int> rowWidths, List<List<int>> foodPairs}) three(int row, int col) =>
+        _foodTestGroup(row, col, [1, 2], [(1, 0)]);
+    ({List<int> cells, List<int> rowWidths, List<List<int>> foodPairs}) four(int row, int col) =>
+        _foodTestGroup(row, col, [2, 2], [(1, 0)]);
+    return [
+      three(0, 0),
+      four(0, 2),
+      three(0, 4),
+      four(0, 6),
+      four(3, 1),
+      three(3, 3),
+      four(3, 5),
+      three(3, 7),
+    ];
+  }
 
   /// [fillGridSampleShapes] case of [_buildFillGridAllocation]: one group of
   /// each common order shape, with empty cells between them:
@@ -1406,6 +1509,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
             _gridCellGroups.remove(actualOrderNo);
             _gridRowWidths.remove(actualOrderNo);
             _gridRowOffsets.remove(actualOrderNo);
+            _gridFoodPairs.remove(actualOrderNo);
             _gridMatchedAt.remove(actualOrderNo);
             _gridEmptiedAt.remove(actualOrderNo);
             _gridGhostMessage.remove(actualOrderNo);
@@ -1856,12 +1960,22 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     for (final order in _orderRepository.waitingQueue) {
       final String no = order['orderNo']!;
       if (_gridCellGroups.containsKey(no)) continue;
-      final int count = ((order['totalRequired'] as int?) ?? 1).clamp(1, PickupTableGridLayout.totalCells);
-      final allocation = _allocateGridCells(count);
+      final int total = (order['totalRequired'] as int?) ?? 1;
+      final int foodCount = max(0, (order['foodCount'] as int?) ?? 0);
+      // A food bag holds up to 2 food items and takes 2 cells; every other
+      // item (drink, bottle) keeps 1 cell.
+      final int bags = (foodCount + 1) ~/ 2;
+      final int otherCount = max(0, total - foodCount);
+      final int count =
+          (otherCount + bags * 2).clamp(1, PickupTableGridLayout.totalCells);
+      final allocation = _allocateGridCells(count, bags: bags);
       if (allocation != null) {
         _gridCellGroups[no] = allocation.cells;
         _gridRowWidths[no] = allocation.rowWidths;
-        debugPrint('🟦 [Grid] $no번 주문 칸 배정 -> cells=${allocation.cells} rowWidths=${allocation.rowWidths}');
+        if (allocation.foodPairs.isNotEmpty) {
+          _gridFoodPairs[no] = allocation.foodPairs;
+        }
+        debugPrint('🟦 [Grid] $no번 주문 칸 배정 -> cells=${allocation.cells} rowWidths=${allocation.rowWidths} food=${allocation.foodPairs}');
       } else {
         debugPrint('⚠️ [Grid] $no번 주문: 빈 칸 부족으로 그리드 배정 실패 (요청 $count칸)');
       }
@@ -1898,23 +2012,45 @@ class PickupTableCubit extends Cubit<PickupTableState> {
   /// shuffle a 1-cell order aside, etc.) is intentionally still
   /// undecided/deferred. Returns null if even the BFS fallback can't find
   /// [count] connected free cells anywhere.
-  ({List<int> cells, List<int> rowWidths})? _allocateGridCells(int count) {
+  ///
+  /// [bags] food bags (2 adjacent cells each, included in [count]) are
+  /// placed inside the chosen cells by [_findFoodPairs] (horizontal or
+  /// vertical); the rest are 1-cell items. The shape is only widened when
+  /// the bags can't be laid out in it at all. The BFS fallback works for
+  /// food orders too, as long as the grabbed cells can hold every bag.
+  ({List<int> cells, List<int> rowWidths, List<List<int>> foodPairs})? _allocateGridCells(int count,
+      {int bags = 0}) {
     const int total = PickupTableGridLayout.totalCells;
     const int columns = PickupTableGridLayout.columns;
     const int rows = PickupTableGridLayout.rows;
     final Set<int> occupied = _gridCellGroups.values.expand((c) => c).toSet();
     bool isFree(int i) => i >= 0 && i < total && !occupied.contains(i);
 
-    final int shapeWidth = sqrt(count).ceil();
-    final int fullRows = count ~/ shapeWidth;
-    final int remainder = count % shapeWidth;
     // Narrowest (remainder) row first/top, full-width rows below it — see
     // this method's own doc comment for why (matches the measured
     // reference card, not the original guess).
-    final List<int> rowWidthsShape = [
-      if (remainder > 0) remainder,
-      for (int i = 0; i < fullRows; i++) shapeWidth,
-    ];
+    List<int> shapeFor(int width) => [
+          if (count % width > 0) count % width,
+          for (int i = 0; i < count ~/ width; i++) width,
+        ];
+    // The shape's cells placed at the grid's top-left — bag layout only
+    // depends on the shape, not on where it is placed.
+    List<int> shapeCellsAtOrigin(List<int> shape) => [
+          for (int r = 0; r < shape.length; r++)
+            for (int c = 0; c < shape[r]; c++) r * columns + c,
+        ];
+
+    int shapeWidth = sqrt(count).ceil();
+    while (bags > 0 &&
+        shapeWidth <= columns &&
+        _findFoodPairs(shapeCellsAtOrigin(shapeFor(shapeWidth)), bags) == null) {
+      shapeWidth++;
+    }
+    if (shapeWidth > columns) return null;
+    final List<int> rowWidthsShape = shapeFor(shapeWidth);
+
+    List<List<int>> foodPairsFor(List<int> cells) =>
+        bags > 0 ? (_findFoodPairs(cells, bags) ?? const <List<int>>[]) : const <List<int>>[];
 
     List<int>? cellsAt(int topRow, int leftCol) {
       final cells = <int>[];
@@ -1971,12 +2107,11 @@ class PickupTableCubit extends Cubit<PickupTableState> {
           0,
           min(centralCandidateCount, placements.length),
         );
-        return (
-          cells: centralPlacements[_random.nextInt(centralPlacements.length)],
-          rowWidths: rowWidthsShape,
-        );
+        final List<int> picked = centralPlacements[_random.nextInt(centralPlacements.length)];
+        return (cells: picked, rowWidths: rowWidthsShape, foodPairs: foodPairsFor(picked));
       }
-      return (cells: placements[_random.nextInt(placements.length)], rowWidths: rowWidthsShape);
+      final List<int> picked = placements[_random.nextInt(placements.length)];
+      return (cells: picked, rowWidths: rowWidthsShape, foodPairs: foodPairsFor(picked));
     }
 
     // The staircase doesn't fit anywhere — fall back to a BFS grab of
@@ -2006,7 +2141,64 @@ class PickupTableCubit extends Cubit<PickupTableState> {
           if (result.length == count) break;
         }
       }
-      if (result.length == count) return (cells: result, rowWidths: [count]);
+      if (result.length != count) continue;
+      if (bags == 0) return (cells: result, rowWidths: [count], foodPairs: const <List<int>>[]);
+      // A food order needs every bag to fit as an adjacent pair inside
+      // the grabbed cells — otherwise try the next seed.
+      final List<List<int>>? pairs = _findFoodPairs(result, bags);
+      if (pairs != null) return (cells: result, rowWidths: [count], foodPairs: pairs);
+    }
+    return null;
+  }
+
+  /// Picks [bags] disjoint pairs of adjacent cells (grid indexes) out of
+  /// [cells], one per food bag, or null if they don't fit. Cells are tried
+  /// bottom row first, left to right. All-horizontal bags are tried first,
+  /// then all-vertical (e.g. 3 bags in a 3×2 card stand side by side), and
+  /// only then a mix — so the bags in one card line up the same way.
+  static List<List<int>>? _findFoodPairs(List<int> cells, int bags) {
+    if (bags <= 0) return const <List<int>>[];
+    if (bags * 2 > cells.length) return null;
+    const int columns = PickupTableGridLayout.columns;
+    final Set<int> cellSet = cells.toSet();
+    final List<int> ordered = [...cells]
+      ..sort((a, b) {
+        final int byRow = (b ~/ columns).compareTo(a ~/ columns);
+        return byRow != 0 ? byRow : a.compareTo(b);
+      });
+
+    for (final (bool horizontal, bool vertical) in const [(true, false), (false, true), (true, true)]) {
+      final Set<int> used = {};
+      final List<List<int>> pairs = [];
+      bool search(int i) {
+        if (pairs.length == bags) return true;
+        // Each bag still missing needs two cells from here on.
+        if (ordered.length - i < (bags - pairs.length) * 2) return false;
+        final int cell = ordered[i];
+        if (!used.contains(cell)) {
+          // Only the right and upper neighbors: the left/lower ones come
+          // earlier in [ordered] and already tried pairing with this cell.
+          final List<int> partners = [
+            if (horizontal && cell % columns < columns - 1) cell + 1,
+            if (vertical) cell - columns,
+          ];
+          for (final int partner in partners) {
+            if (!cellSet.contains(partner) || used.contains(partner)) continue;
+            used
+              ..add(cell)
+              ..add(partner);
+            pairs.add([cell, partner]);
+            if (search(i + 1)) return true;
+            pairs.removeLast();
+            used
+              ..remove(cell)
+              ..remove(partner);
+          }
+        }
+        return search(i + 1);
+      }
+
+      if (search(0)) return pairs;
     }
     return null;
   }
@@ -2058,7 +2250,17 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     for (final entry in _gridCellGroups.entries) {
       final String orderNo = entry.key;
       final List<int> cells = entry.value;
-      final bool allOccupied = cells.every(occupied.contains);
+      // A food bag is one object covering both cells of its pair, so its
+      // center only ever lands in one of them — count the pair as a whole.
+      final List<List<int>>? foodPairs = _gridFoodPairs[orderNo];
+      final Set<int> orderOccupied = foodPairs == null
+          ? occupied
+          : {
+              ...occupied,
+              for (final List<int> pair in foodPairs)
+                if (pair.any(occupied.contains)) ...pair,
+            };
+      final bool allOccupied = cells.every(orderOccupied.contains);
       if (_gridPinnedOrderNos.contains(orderNo)) {
         // Pinned (faked timed-out/highlighted test order): ignore its empty
         // cells, but once a real cup has stayed on them for the debounce
@@ -2078,7 +2280,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
         }
         continue;
       }
-      final bool allEmpty = cells.every((c) => !occupied.contains(c));
+      final bool allEmpty = cells.every((c) => !orderOccupied.contains(c));
       final bool wasMatched = _gridMatchedAt.containsKey(orderNo);
 
       // Debounce (see _gridDebounceDuration's doc comment): a state
@@ -2176,6 +2378,7 @@ class PickupTableCubit extends Cubit<PickupTableState> {
     _gridCellGroups.remove(orderNo);
     _gridRowWidths.remove(orderNo);
     _gridRowOffsets.remove(orderNo);
+    _gridFoodPairs.remove(orderNo);
     _gridMatchedAt.remove(orderNo);
     _gridEmptiedAt.remove(orderNo);
     _gridGhostMessage.remove(orderNo);
@@ -2250,11 +2453,14 @@ class PickupTableCubit extends Cubit<PickupTableState> {
       final bool isTimedOut =
           isMatched && matchedAt != null && now.difference(matchedAt) >= _matchTimeout;
 
+      final food = _foodLayout(entry.value, _gridFoodPairs[orderNo], bounds);
       groups.add(GridOrderGroup(
         orderNo: orderNo,
         bounds: bounds,
         rowWidths: rowWidths,
         rowOffsets: rowOffsets,
+        foodRects: food.rects,
+        foodDividers: food.dividers,
         state: !isMatched
             ? GridSlotState.guide
             : isHighlighted
@@ -2266,6 +2472,43 @@ class PickupTableCubit extends Cubit<PickupTableState> {
       ));
     }
     return groups;
+  }
+
+  /// [GridOrderGroup.foodRects]/[GridOrderGroup.foodDividers] for one
+  /// group: each bag pair's rect, and a divider along every cell edge
+  /// inside the card where a bag meets something other than itself.
+  /// Dividers run along the middle of the gap between cells and are
+  /// extended half a gap at both ends so collinear pieces join into one
+  /// line; the painter trims them back from the card's outer border.
+  ({List<Rect> rects, List<(Offset, Offset)> dividers}) _foodLayout(
+      List<int> cells, List<List<int>>? pairs, Rect bounds) {
+    if (pairs == null || pairs.isEmpty) return (rects: const [], dividers: const []);
+    const int columns = PickupTableGridLayout.columns;
+    const double half = PickupTableGridLayout.gap / 2;
+    final Map<int, int> bagOf = {
+      for (int i = 0; i < pairs.length; i++)
+        for (final int cell in pairs[i]) cell: i,
+    };
+    final Set<int> cellSet = cells.toSet();
+    Rect local(int idx) => PickupTableGridLayout.cellRectByIndex(idx).shift(-bounds.topLeft);
+    bool split(int a, int b) => (bagOf.containsKey(a) || bagOf.containsKey(b)) && bagOf[a] != bagOf[b];
+
+    final List<(Offset, Offset)> dividers = [];
+    for (final int cell in cells) {
+      final Rect r = local(cell);
+      final int right = cell + 1;
+      if (cell % columns < columns - 1 && cellSet.contains(right) && split(cell, right)) {
+        dividers.add((Offset(r.right + half, r.top - half), Offset(r.right + half, r.bottom + half)));
+      }
+      final int below = cell + columns;
+      if (cellSet.contains(below) && split(cell, below)) {
+        dividers.add((Offset(r.left - half, r.bottom + half), Offset(r.right + half, r.bottom + half)));
+      }
+    }
+    return (
+      rects: [for (final List<int> pair in pairs) local(pair[0]).expandToInclude(local(pair[1]))],
+      dividers: dividers,
+    );
   }
 
   String buildComplexLabel(Map<String, dynamic> info) => _buildComplexLabel(info);
@@ -2380,12 +2623,22 @@ class GridOrderGroup {
   final GridSlotState state;
   final String lang;
   final String? ghostMessage;
+  // One rect per food bag (its 2-cell pair), in the card's own coordinates
+  // (relative to [bounds].topLeft) — the widgets draw an "F" centered in
+  // each. Empty for orders with no food.
+  final List<Rect> foodRects;
+  // Dashed divider segments (card coordinates) between a food bag and
+  // whatever sits next to it in the same card (a drink cell or another
+  // bag), so staff can see which part of the card is for food.
+  final List<(Offset, Offset)> foodDividers;
 
   const GridOrderGroup({
     required this.orderNo,
     required this.bounds,
     required this.rowWidths,
     this.rowOffsets = const [],
+    this.foodRects = const [],
+    this.foodDividers = const [],
     required this.state,
     required this.lang,
     this.ghostMessage,

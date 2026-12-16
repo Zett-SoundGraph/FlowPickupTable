@@ -7,6 +7,7 @@ import 'package:pickup_table/core/di/index.dart';
 import 'package:pickup_table/core/env/env.dart';
 import 'package:pickup_table/core/utils/diag_logger.dart';
 import 'package:pickup_table/data/platform/flow_updater_service.dart';
+import 'package:pickup_table/presentation/cubit/local_background_cubit.dart';
 import 'package:pickup_table/presentation/cubit/pickup_table_cubit.dart';
 import 'package:pickup_table/presentation/screens/index.dart';
 import 'package:media_kit/media_kit.dart';
@@ -46,8 +47,15 @@ class MyApp extends StatelessWidget {
         primaryColor: Colors.blueGrey,
       ),
 
-      home: BlocProvider(
-        create: (_) => getIt<PickupTableCubit>(),
+      // home: BlocProvider(
+      //   create: (_) => getIt<PickupTableCubit>(),
+      //   child: const AioPickupTableMain(),
+      // ),
+      home: MultiBlocProvider(
+        providers: [
+          BlocProvider(create: (_) => getIt<PickupTableCubit>()),
+          BlocProvider(create: (_) => getIt<LocalBackgroundCubit>()),
+        ],
         child: const AioPickupTableMain(),
       ),
     );

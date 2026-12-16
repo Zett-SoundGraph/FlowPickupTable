@@ -559,3 +559,77 @@ class ThemedThankYouSlot extends StatelessWidget {
     );
   }
 }
+
+/// Food-bag markings drawn over a grid card ([GridOrderGroup.foodRects]/
+/// [GridOrderGroup.foodDividers]): one large "F" centered in each bag's
+/// 2-cell area, and dashed lines between a bag and whatever sits next to
+/// it in the same card, so staff can tell which part of the card the food
+/// bag goes on.
+class FoodSectionPainter extends CustomPainter {
+  final List<Rect> foodRects;
+  final List<(Offset, Offset)> dividers;
+  final Color color;
+  final String? fontFamily;
+
+  const FoodSectionPainter({
+    required this.foodRects,
+    required this.dividers,
+    required this.color,
+    this.fontFamily,
+  });
+
+  // Keeps divider ends off the card's own border.
+  static const double _endMargin = 16.0;
+  static const double _dashLength = 10.0;
+  static const double _dashGap = 8.0;
+  static const double _strokeWidth = 2.0;
+  static const double _labelFontSize = 64.0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Rect limit = (Offset.zero & size).deflate(_endMargin);
+    Offset clamp(Offset p) => Offset(
+          p.dx.clamp(limit.left, limit.right),
+          p.dy.clamp(limit.top, limit.bottom),
+        );
+    final Paint dashPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = _strokeWidth;
+    for (final (Offset a, Offset b) in dividers) {
+      final Offset start = clamp(a);
+      final Offset end = clamp(b);
+      final Offset delta = end - start;
+      final double length = delta.distance;
+      if (length <= 0) continue;
+      final Offset unit = delta / length;
+      for (double d = 0; d < length; d += _dashLength + _dashGap) {
+        canvas.drawLine(start + unit * d, start + unit * math.min(d + _dashLength, length), dashPaint);
+      }
+    }
+
+    for (final Rect rect in foodRects) {
+      final TextPainter label = TextPainter(
+        text: TextSpan(
+          text: 'F',
+          style: TextStyle(
+            color: color,
+            fontFamily: fontFamily,
+            fontSize: _labelFontSize,
+            height: 1.0,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      label.paint(canvas, rect.center - Offset(label.width / 2, label.height / 2));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant FoodSectionPainter oldDelegate) =>
+      oldDelegate.color != color ||
+      oldDelegate.fontFamily != fontFamily ||
+      !listEquals(oldDelegate.foodRects, foodRects) ||
+      !listEquals(oldDelegate.dividers, dividers);
+}

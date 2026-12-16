@@ -52,6 +52,12 @@ class MqttService {
   // QR will only ever contain the bare order number, but a label QR also
   // carries dispenser/pkey data the scanner must strip first).
   static const String _topicCustomerScan = 'beta/qr/customer';
+  // POS receipt number → order number, from ORDER_READY's `receiptNo`
+  // (POS orders only). A customer scanning the POS receipt QR sends the
+  // receiptNo, which is turned back into the order number shown here.
+  // Insertion-ordered; the oldest entries are dropped past the limit.
+  final Map<String, String> _orderNoByReceiptNo = <String, String>{};
+  static const int _maxReceiptNos = 300;
   static const String _topicHeartbeat =
       'beta/system/heartbeat/${AppConstants.mqttDeviceId}';
   // Message Hub's online-timeout window sits between 6s (stable) and 9s
@@ -203,6 +209,15 @@ class MqttService {
                 total is int ? total : (total as num).toInt(),
                 json['lang'] ?? '',
               );
+              final String receiptNo = json['receiptNo']?.toString().trim() ?? '';
+              if (receiptNo.isNotEmpty) {
+                _orderNoByReceiptNo
+                  ..remove(receiptNo)
+                  ..[receiptNo] = json['orderNo'].toString();
+                while (_orderNoByReceiptNo.length > _maxReceiptNos) {
+                  _orderNoByReceiptNo.remove(_orderNoByReceiptNo.keys.first);
+                }
+              }
               onLog?.call('📥 ORDER_READY 수신: ${json['orderNo']}');
               onOrderReady?.call();
             } else if (type == 'ORDER_CANCELLED') {
@@ -255,7 +270,9 @@ class MqttService {
           // key in case a future publisher (e.g. a receipt-QR reader) sends
           // an already-bare order number directly under that name instead.
           final raw = (json['raw'] ?? json['orderNo'])?.toString() ?? '';
-          final orderNo = _extractOrderNo(raw);
+          // final orderNo = _extractOrderNo(raw);
+          // A POS receipt QR carries its receiptNo, not the order number.
+          final orderNo = _orderNoByReceiptNo[raw.trim()] ?? _extractOrderNo(raw);
           if (orderNo.isNotEmpty) {
             onLog?.call('📥 고객 QR 스캔 수신: $orderNo (raw: $raw)');
             onCustomerScan?.call(orderNo);
